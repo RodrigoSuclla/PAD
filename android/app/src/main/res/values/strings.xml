@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">PAD Duo 1EST20</string>
+    <string name="title_activity_main">PAD Duo 1EST20</string>
+    <string name="package_name">pe.edu.pucp.padduo</string>
+    <string name="custom_url_scheme">pe.edu.pucp.padduo</string>
+</resources>
