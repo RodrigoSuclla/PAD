@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Award,
+  BookOpen,
   Check,
   CheckCircle2,
   ChevronRight,
@@ -11,6 +12,7 @@ import {
   Infinity as InfinityIcon,
   Lightbulb,
   RotateCcw,
+  Skull,
   Sparkles,
   Star,
   Timer,
@@ -18,8 +20,9 @@ import {
   XCircle,
 } from 'lucide-react';
 import type {
+  ExamId,
   FillBlankQuestion,
-  GuideId,
+  GameMode,
   InputQuestion,
   MatchingQuestion,
   MultipleChoiceQuestion,
@@ -28,6 +31,7 @@ import type {
   TrueFalseQuestion,
 } from '../types/curriculum';
 import { MathText } from './MathText';
+import { FormulaDrawer } from './FormulaDrawer';
 import { gradeInputQuestion } from '../utils/grader';
 import {
   playCorrectSound,
@@ -41,20 +45,24 @@ export interface LessonSessionConfig {
   id: string;
   title: string;
   subtitle?: string;
-  guideId?: GuideId;
+  examId?: ExamId;
   accentColor: string;
   accentDark: string;
   questions: Question[];
   xpBase: number;
-  mode: 'lesson' | 'mistakes' | 'quick' | 'type_drill' | 'exam';
+  mode: GameMode;
   timedSeconds?: number;
+  /** Used in Survival mode (1 or 3 lives; no recharge; stops on 0 hearts) */
+  survivalLives?: number;
+  /** When true, computes weighted 0-20 PUCP grade */
+  scoreOver20?: boolean;
 }
 
 export interface LessonSessionResult {
   sessionId: string;
   title: string;
-  guideId?: GuideId;
-  mode: LessonSessionConfig['mode'];
+  examId?: ExamId;
+  mode: GameMode;
   xpEarned: number;
   accuracy: number;
   correctCount: number;
@@ -62,6 +70,8 @@ export interface LessonSessionResult {
   correctQuestionIds: string[];
   wrongQuestionIds: string[];
   elapsedSeconds: number;
+  maxCombo: number;
+  gradeOver20?: number;
 }
 
 interface LessonPlayerProps {
@@ -91,19 +101,19 @@ function shuffleWithSeed<T>(items: T[], seedStr: string): T[] {
 const QUESTION_TYPE_LABELS: Record<Question['type'], string> = {
   multiple_choice: 'Marcar opción',
   true_false: 'Verdadero o Falso',
-  fill_blank: 'Completar fórmula / paso',
-  input: 'Escribir respuesta',
+  fill_blank: 'Completar fórmula',
+  input: 'Calcular respuesta',
   matching: 'Emparejar pares',
-  order_steps: 'Ordenar pasos',
+  order_steps: 'Ordenar demostración',
 };
 
 const CORRECT_PRAISES = [
   '¡Exacto!',
   '¡Muy bien!',
-  '¡Excelente dominio!',
-  '¡Así se responde en EX2!',
-  '¡Perfecto!',
-  '¡Nivel 1EST20 desbloqueado!',
+  '¡Dominio total!',
+  '¡Nivel Nota 20!',
+  '¡Así se responde el EX2!',
+  '¡Impecable!',
 ];
 
 const MATH_KEYS_NUMERIC = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '/', '-', 'e^', '(', ')'];
@@ -136,32 +146,33 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
   onExit,
   onFinish,
 }) => {
+  const isSurvival = session.mode === 'survival';
   const [queue, setQueue] = useState<Question[]>(() => [...session.questions]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isRetryRound, setIsRetryRound] = useState(false);
 
-  // Tracking first-attempt results per unique question ID
   const [firstAttemptMap, setFirstAttemptMap] = useState<Record<string, boolean>>({});
   const [combo, setCombo] = useState(0);
   const [maxCombo, setMaxCombo] = useState(0);
-  const [hearts, setHearts] = useState(5);
+  const [hearts, setHearts] = useState(isSurvival ? (session.survivalLives ?? 1) : 5);
   const [outOfHearts, setOutOfHearts] = useState(false);
   const [showHint, setShowHint] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
-  // Per-question interaction state
+  // Per-question state
   const [selectedMc, setSelectedMc] = useState<number | null>(null);
   const [selectedTf, setSelectedTf] = useState<boolean | null>(null);
   const [filledBlanks, setFilledBlanks] = useState<(number | null)[]>([]);
   const [inputText, setInputText] = useState('');
   const [orderSelected, setOrderSelected] = useState<number[]>([]);
 
-  // Matching interaction state
+  // Matching state
   const [matchSelectedLeft, setMatchSelectedLeft] = useState<number | null>(null);
   const [matchedPairs, setMatchedPairs] = useState<Record<number, number>>({});
   const [matchWrongFlash, setMatchWrongFlash] = useState<{ left: number; right: number } | null>(null);
   const [matchMistakes, setMatchMistakes] = useState(0);
 
-  // Checking / feedback state
+  // Feedback
   const [feedback, setFeedback] = useState<{
     checked: boolean;
     isCorrect: boolean;
@@ -169,7 +180,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
     praise?: string;
   }>({ checked: false, isCorrect: false });
 
-  // Timer & completion state
+  // Timer & completion
   const startTimeRef = useRef<number>(Date.now());
   const [remainingSeconds, setRemainingSeconds] = useState<number | null>(session.timedSeconds ?? null);
   const [finished, setFinished] = useState(false);
@@ -179,9 +190,11 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
   const currentQuestion: Question | undefined = queue[currentIndex];
   const totalUnique = session.questions.length;
   const answeredUniqueCount = Object.keys(firstAttemptMap).length;
-  const progressPct = Math.min(100, Math.round(((currentIndex + (feedback.checked ? 1 : 0)) / Math.max(queue.length, 1)) * 100));
+  const progressPct = Math.min(
+    100,
+    Math.round(((currentIndex + (feedback.checked ? 1 : 0)) / Math.max(queue.length, 1)) * 100)
+  );
 
-  // Deterministic per-attempt shuffle seed so options don't jump on re-render
   const attemptSeed = `${session.id}-${currentIndex}-${currentQuestion?.id ?? ''}`;
 
   const mcShuffled = useMemo(() => {
@@ -213,14 +226,12 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
     if (!currentQuestion || currentQuestion.type !== 'order_steps') return [];
     const items = currentQuestion.steps.map((text, origIdx) => ({ origIdx, text }));
     const shuffled = shuffleWithSeed(items, attemptSeed + '-ord');
-    // Ensure not already in exact sorted order if >= 2 items
     if (shuffled.length >= 2 && shuffled.every((x, i) => x.origIdx === i)) {
       [shuffled[0], shuffled[1]] = [shuffled[1], shuffled[0]];
     }
     return shuffled;
   }, [currentQuestion, attemptSeed]);
 
-  // Reset per-question interaction state whenever currentIndex changes
   useEffect(() => {
     if (!currentQuestion) return;
     setSelectedMc(null);
@@ -236,7 +247,6 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
     setFeedback({ checked: false, isCorrect: false });
   }, [currentIndex, currentQuestion]);
 
-  // Optional countdown timer for Exam Mode
   useEffect(() => {
     if (remainingSeconds === null || finished) return;
     if (remainingSeconds <= 0) {
@@ -250,37 +260,54 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remainingSeconds, finished]);
 
-  const completeSession = (attemptMap: Record<string, boolean>) => {
+  const completeSession = (attemptMap: Record<string, boolean>, bestComboOverride?: number) => {
     const elapsedSeconds = Math.max(1, Math.round((Date.now() - startTimeRef.current) / 1000));
     const correctQuestionIds: string[] = [];
     const wrongQuestionIds: string[] = [];
 
-    for (const q of session.questions) {
-      if (attemptMap[q.id] === true) {
-        correctQuestionIds.push(q.id);
-      } else {
-        wrongQuestionIds.push(q.id);
-      }
+    const evaluatedPool = isSurvival
+      ? session.questions.filter((q) => attemptMap[q.id] !== undefined)
+      : session.questions;
+
+    for (const q of evaluatedPool) {
+      if (attemptMap[q.id] === true) correctQuestionIds.push(q.id);
+      else wrongQuestionIds.push(q.id);
     }
 
     const correctCount = correctQuestionIds.length;
-    const accuracy = totalUnique > 0 ? Math.round((correctCount / totalUnique) * 100) : 0;
-    const comboBonus = Math.min(maxCombo * 2, 15);
-    const perfectBonus = accuracy === 100 ? 10 : 0;
-    const xpEarned = Math.max(5, Math.round((session.xpBase * Math.max(accuracy, 30)) / 100) + comboBonus + perfectBonus);
+    const denom = Math.max(evaluatedPool.length, 1);
+    const accuracy = Math.round((correctCount / denom) * 100);
+    const effectiveMaxCombo = bestComboOverride ?? maxCombo;
+    const comboBonus = Math.min(effectiveMaxCombo * 2, 20);
+    const perfectBonus = accuracy === 100 && !isSurvival ? 12 : 0;
+    const xpEarned = isSurvival
+      ? Math.max(5, correctCount * 6 + comboBonus)
+      : Math.max(5, Math.round((session.xpBase * Math.max(accuracy, 30)) / 100) + comboBonus + perfectBonus);
+
+    let gradeOver20: number | undefined;
+    if (session.scoreOver20) {
+      const totalWeights = session.questions.reduce((s, q) => s + (q.examPoints ?? 1), 0);
+      const earnedWeights = session.questions.reduce(
+        (s, q) => s + (attemptMap[q.id] === true ? (q.examPoints ?? 1) : 0),
+        0
+      );
+      gradeOver20 = totalWeights > 0 ? Math.round((earnedWeights / totalWeights) * 200) / 10 : 0;
+    }
 
     const res: LessonSessionResult = {
       sessionId: session.id,
       title: session.title,
-      guideId: session.guideId,
+      examId: session.examId,
       mode: session.mode,
       xpEarned,
       accuracy,
       correctCount,
-      totalUnique,
+      totalUnique: evaluatedPool.length,
       correctQuestionIds,
       wrongQuestionIds,
       elapsedSeconds,
+      maxCombo: effectiveMaxCombo,
+      gradeOver20,
     };
 
     playLessonCompleteSound(soundEnabled);
@@ -343,11 +370,11 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
       correctDisplay = q.steps.map((s, i) => `**${i + 1}.** ${s}`).join('\n');
     }
 
-    // Record first attempt result for accuracy & mistake tracking
-    setFirstAttemptMap((prev) => {
-      if (prev[currentQuestion.id] !== undefined) return prev;
-      return { ...prev, [currentQuestion.id]: isCorrect };
-    });
+    const updatedMap =
+      firstAttemptMap[currentQuestion.id] === undefined
+        ? { ...firstAttemptMap, [currentQuestion.id]: isCorrect }
+        : firstAttemptMap;
+    setFirstAttemptMap(updatedMap);
 
     if (isCorrect) {
       const nextCombo = combo + 1;
@@ -360,7 +387,13 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
       playWrongSound(soundEnabled);
       triggerHaptic('error', hapticsEnabled);
 
-      if (heartsMode === 'classic' && session.mode !== 'exam') {
+      if (isSurvival) {
+        setHearts((prev) => {
+          const next = Math.max(0, prev - 1);
+          if (next === 0) setOutOfHearts(true);
+          return next;
+        });
+      } else if (heartsMode === 'classic' && session.mode !== 'exam') {
         setHearts((prev) => {
           const next = Math.max(0, prev - 1);
           if (next === 0) setOutOfHearts(true);
@@ -368,11 +401,11 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
         });
       }
 
-      // Classic Duolingo mistake re-queue at end of lesson (except timed exam)
-      if (session.mode !== 'exam') {
+      if (session.mode !== 'exam' && !isSurvival) {
         setQueue((prev) => {
-          // Avoid re-queuing the same question more than once
-          const alreadyQueuedAhead = prev.slice(currentIndex + 1).some((item) => item.id === currentQuestion.id);
+          const alreadyQueuedAhead = prev
+            .slice(currentIndex + 1)
+            .some((item) => item.id === currentQuestion.id);
           if (alreadyQueuedAhead) return prev;
           return [...prev, currentQuestion];
         });
@@ -389,24 +422,27 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
 
   const handleContinue = () => {
     playTapSound(soundEnabled);
-    if (outOfHearts) return;
-
-    const nextIdx = currentIndex + 1;
-    if (nextIdx >= queue.length) {
-      completeSession(firstAttemptMap);
+    if (outOfHearts) {
+      if (isSurvival) {
+        completeSession(firstAttemptMap, maxCombo);
+      }
       return;
     }
 
-    if (nextIdx >= totalUnique && !isRetryRound) {
+    const nextIdx = currentIndex + 1;
+    if (nextIdx >= queue.length) {
+      completeSession(firstAttemptMap, maxCombo);
+      return;
+    }
+
+    if (nextIdx >= totalUnique && !isRetryRound && !isSurvival) {
       setIsRetryRound(true);
     }
     setCurrentIndex(nextIdx);
   };
 
-  // Fill-in-the-blank helpers
   const handleSelectTile = (bankId: number) => {
-    if (feedback.checked) return;
-    if (filledBlanks.includes(bankId)) return;
+    if (feedback.checked || filledBlanks.includes(bankId)) return;
     const emptyIdx = filledBlanks.findIndex((x) => x === null);
     if (emptyIdx === -1) return;
     playTapSound(soundEnabled);
@@ -419,8 +455,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
   };
 
   const handleClearSlot = (slotIdx: number) => {
-    if (feedback.checked) return;
-    if (filledBlanks[slotIdx] === null) return;
+    if (feedback.checked || filledBlanks[slotIdx] === null) return;
     playTapSound(soundEnabled);
     setFilledBlanks((prev) => {
       const next = [...prev];
@@ -429,7 +464,6 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
     });
   };
 
-  // Matching helpers
   const handleMatchRightClick = (rightOrigIdx: number) => {
     if (feedback.checked || matchSelectedLeft === null) return;
     if (Object.values(matchedPairs).includes(rightOrigIdx)) return;
@@ -437,8 +471,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
     if (matchSelectedLeft === rightOrigIdx) {
       playCorrectSound(soundEnabled, 1);
       triggerHaptic('tap', hapticsEnabled);
-      const nextPairs = { ...matchedPairs, [matchSelectedLeft]: rightOrigIdx };
-      setMatchedPairs(nextPairs);
+      setMatchedPairs((prev) => ({ ...prev, [matchSelectedLeft]: rightOrigIdx }));
       setMatchSelectedLeft(null);
       setMatchWrongFlash(null);
     } else {
@@ -453,19 +486,15 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
     }
   };
 
-  // Order steps helpers
   const handlePickOrderStep = (origIdx: number) => {
     if (feedback.checked) return;
     playTapSound(soundEnabled);
     triggerHaptic('tap', hapticsEnabled);
-    if (orderSelected.includes(origIdx)) {
-      setOrderSelected((prev) => prev.filter((x) => x !== origIdx));
-    } else {
-      setOrderSelected((prev) => [...prev, origIdx]);
-    }
+    setOrderSelected((prev) =>
+      prev.includes(origIdx) ? prev.filter((x) => x !== origIdx) : [...prev, origIdx]
+    );
   };
 
-  // Math keypad insert helper
   const insertMathKey = (token: string) => {
     if (feedback.checked) return;
     playTapSound(soundEnabled);
@@ -479,17 +508,16 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
     return `${m}:${String(s).padStart(2, '0')}`;
   };
 
-  // OUT OF HEARTS OVERLAY (Classic Mode only)
-  if (outOfHearts) {
+  // Classic out-of-hearts screen (non-survival)
+  if (outOfHearts && !isSurvival) {
     return (
       <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-white dark:bg-[#131F24] p-6 text-center">
         <div className="w-24 h-24 rounded-full bg-rose-100 dark:bg-rose-950/60 flex items-center justify-center mb-5 animate-duo-pop">
           <Heart className="w-12 h-12 text-rose-500" />
         </div>
-        <h2 className="text-2xl font-extrabold mb-2">¡Te quedaste sin corazones!</h2>
-        <p className="text-slate-600 dark:text-slate-300 max-w-sm mb-6">
-          Puedes recargar vidas al instante para seguir estudiando o cambiar a{' '}
-          <strong>Modo Estudio Infinito (∞)</strong> en tu Perfil.
+        <h2 className="text-2xl font-black mb-2">¡Te quedaste sin corazones!</h2>
+        <p className="text-[15px] text-slate-600 dark:text-slate-300 max-w-sm mb-6 leading-relaxed">
+          Puedes recargar vidas al instante o activar <strong>Vidas Infinitas (∞)</strong> en tu Perfil.
         </p>
         <div className="w-full max-w-sm space-y-3">
           <button
@@ -497,7 +525,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
               setHearts(5);
               setOutOfHearts(false);
             }}
-            className="duo-btn w-full py-3.5 rounded-2xl bg-[#58CC02] border-b-4 border-[#46A302] text-white font-extrabold tracking-wide"
+            className="duo-btn w-full py-3.5 rounded-2xl bg-[#58CC02] border-b-4 border-[#46A302] text-white font-black tracking-wide"
           >
             RECARGAR 5 CORAZONES Y SEGUIR
           </button>
@@ -505,24 +533,29 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
             onClick={onExit}
             className="duo-btn w-full py-3.5 rounded-2xl bg-slate-100 dark:bg-slate-800 border-b-4 border-slate-300 dark:border-slate-700 font-bold text-slate-700 dark:text-slate-200"
           >
-            SALIR DE LA LECCIÓN
+            SALIR
           </button>
         </div>
       </div>
     );
   }
 
-  // COMPLETION / CELEBRATION SCREEN
+  // COMPLETION SCREEN
   if (finished && finalResult) {
-    const stars = finalResult.accuracy >= 95 ? 3 : finalResult.accuracy >= 75 ? 2 : finalResult.accuracy >= 50 ? 1 : 0;
-    const missedQuestions = session.questions.filter((q) => finalResult.wrongQuestionIds.includes(q.id));
+    const stars =
+      finalResult.accuracy >= 95 ? 3 : finalResult.accuracy >= 75 ? 2 : finalResult.accuracy >= 50 ? 1 : 0;
+    const missedQuestions = session.questions.filter((q) =>
+      finalResult.wrongQuestionIds.includes(q.id)
+    );
 
     return (
       <div className="fixed inset-0 z-50 bg-white dark:bg-[#131F24] flex flex-col overflow-y-auto pt-safe pb-safe">
-        <div className="flex-1 flex flex-col items-center px-5 py-8 max-w-xl mx-auto w-full">
+        <div className="flex-1 flex flex-col items-center px-5 py-7 max-w-xl mx-auto w-full">
           <div className="relative mb-4 animate-duo-pop">
             <div className="w-28 h-28 rounded-full bg-amber-100 dark:bg-amber-900/30 flex items-center justify-center shadow-lg border-4 border-[#FFC800]">
-              {finalResult.accuracy === 100 ? (
+              {isSurvival ? (
+                <Skull className="w-14 h-14 text-rose-500" />
+              ) : finalResult.accuracy === 100 ? (
                 <Award className="w-14 h-14 text-[#FF9600]" />
               ) : (
                 <Sparkles className="w-14 h-14 text-[#FFC800]" />
@@ -530,44 +563,86 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 mb-3">
-            {[1, 2, 3].map((n) => (
-              <Star
-                key={n}
-                className={`w-8 h-8 ${
-                  n <= stars ? 'text-[#FFC800] fill-[#FFC800] animate-duo-pop' : 'text-slate-300 dark:text-slate-700'
-                }`}
-              />
-            ))}
-          </div>
+          {!isSurvival && (
+            <div className="flex items-center gap-2 mb-3">
+              {[1, 2, 3].map((n) => (
+                <Star
+                  key={n}
+                  className={`w-8 h-8 ${
+                    n <= stars
+                      ? 'text-[#FFC800] fill-[#FFC800] animate-duo-pop'
+                      : 'text-slate-300 dark:text-slate-700'
+                  }`}
+                />
+              ))}
+            </div>
+          )}
 
           <h1 className="text-2xl font-black text-center mb-1">
-            {finalResult.accuracy === 100
-              ? '¡Lección Legendaria!'
+            {isSurvival
+              ? `¡Sobreviviste ${finalResult.correctCount} preguntas!`
+              : finalResult.gradeOver20 !== undefined
+              ? finalResult.gradeOver20 >= 16
+                ? '¡Listo para reventar el EX2!'
+                : finalResult.gradeOver20 >= 11
+                ? '¡Examen Aprobado!'
+                : '¡Sigue entrenando para el 20!'
+              : finalResult.accuracy === 100
+              ? '¡Dominio Legendario!'
               : finalResult.accuracy >= 75
-              ? '¡Lección Completada!'
-              : '¡Buen repaso, sigue afinando!'}
+              ? '¡Sesión Completada!'
+              : '¡Buen repaso, afina tus fallos!'}
           </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 text-center mb-6">{session.title}</p>
+          <p className="text-sm text-slate-500 dark:text-slate-400 text-center mb-5">{session.title}</p>
 
-          {/* Duolingo 3-stat cards */}
-          <div className="grid grid-cols-3 gap-3 w-full mb-6">
+          {/* PUCP 0-20 Grade Highlight Banner for Exam Simulator */}
+          {finalResult.gradeOver20 !== undefined && (
+            <div
+              className={`w-full rounded-3xl p-4 mb-5 text-center border-2 tabular-nums ${
+                finalResult.gradeOver20 >= 11
+                  ? 'border-[#58CC02] bg-lime-50 dark:bg-lime-950/30'
+                  : 'border-rose-400 bg-rose-50 dark:bg-rose-950/30'
+              }`}
+            >
+              <div className="text-xs font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Nota Estimada PUCP (sobre 20)
+              </div>
+              <div
+                className={`text-4xl font-black mt-1 ${
+                  finalResult.gradeOver20 >= 11 ? 'text-[#46A302] dark:text-[#89E219]' : 'text-rose-500'
+                }`}
+              >
+                {finalResult.gradeOver20.toFixed(1)} <span className="text-xl opacity-70">/ 20</span>
+              </div>
+            </div>
+          )}
+
+          {/* 3-Stat Row */}
+          <div className="grid grid-cols-3 gap-3 w-full mb-5 tabular-nums">
             <div className="rounded-2xl border-2 border-[#FFC800] bg-amber-50/70 dark:bg-amber-950/30 p-3 text-center">
-              <div className="text-[11px] font-extrabold uppercase text-amber-600 dark:text-amber-400">XP Ganados</div>
-              <div className="text-2xl font-black text-[#FF9600] mt-1">+{finalResult.xpEarned}</div>
+              <div className="text-xs font-extrabold uppercase text-amber-700 dark:text-amber-400">XP</div>
+              <div className="text-2xl font-black text-[#FF9600] mt-0.5">+{finalResult.xpEarned}</div>
             </div>
             <div className="rounded-2xl border-2 border-[#58CC02] bg-lime-50/70 dark:bg-lime-950/30 p-3 text-center">
-              <div className="text-[11px] font-extrabold uppercase text-[#46A302] dark:text-[#89E219]">Precisión</div>
-              <div className="text-2xl font-black text-[#58CC02] mt-1">{finalResult.accuracy}%</div>
+              <div className="text-xs font-extrabold uppercase text-[#46A302] dark:text-[#89E219]">
+                {isSurvival ? 'Racha Máx' : 'Precisión'}
+              </div>
+              <div className="text-2xl font-black text-[#58CC02] mt-0.5">
+                {isSurvival ? finalResult.maxCombo : `${finalResult.accuracy}%`}
+              </div>
             </div>
             <div className="rounded-2xl border-2 border-[#1CB0F6] bg-sky-50/70 dark:bg-sky-950/30 p-3 text-center">
-              <div className="text-[11px] font-extrabold uppercase text-sky-600 dark:text-sky-400">Tiempo</div>
-              <div className="text-2xl font-black text-[#1CB0F6] mt-1">{formatClock(finalResult.elapsedSeconds)}</div>
+              <div className="text-xs font-extrabold uppercase text-sky-600 dark:text-sky-400">Tiempo</div>
+              <div className="text-2xl font-black text-[#1CB0F6] mt-0.5">
+                {formatClock(finalResult.elapsedSeconds)}
+              </div>
             </div>
           </div>
 
-          <div className="w-full rounded-2xl bg-slate-100 dark:bg-slate-800/70 px-4 py-3 mb-5 flex items-center justify-between text-sm">
-            <span className="font-semibold text-slate-600 dark:text-slate-300">Aciertos al primer intento</span>
+          <div className="w-full rounded-2xl bg-slate-100 dark:bg-slate-800/70 px-4 py-3 mb-5 flex items-center justify-between text-[15px] tabular-nums">
+            <span className="font-semibold text-slate-600 dark:text-slate-300">
+              Aciertos al primer intento
+            </span>
             <span className="font-black">
               {finalResult.correctCount} / {finalResult.totalUnique}
             </span>
@@ -575,11 +650,11 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
 
           {missedQuestions.length > 0 && (
             <div className="w-full mb-6">
-              <h3 className="text-sm font-extrabold uppercase tracking-wide text-rose-500 mb-2 flex items-center gap-1.5">
+              <h3 className="text-xs font-black uppercase tracking-wide text-rose-500 mb-2.5 flex items-center gap-1.5">
                 <RotateCcw className="w-4 h-4" />
-                Para reforzar ({missedQuestions.length} guardadas en Repasar Fallos)
+                Guardadas en Repasar Fallos ({missedQuestions.length})
               </h3>
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {missedQuestions.map((mq) => {
                   const isOpen = expandedReviewId === mq.id;
                   return (
@@ -592,15 +667,19 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                         className="w-full text-left px-4 py-3 flex items-center justify-between gap-2"
                       >
                         <div className="min-w-0">
-                          <div className="text-[11px] font-bold text-rose-600 dark:text-rose-400">{mq.sourceTag}</div>
-                          <div className="text-sm font-semibold line-clamp-2">
+                          <div className="text-xs font-extrabold text-rose-600 dark:text-rose-400">
+                            {mq.sourceTag}
+                          </div>
+                          <div className="text-[14.5px] font-semibold mt-0.5">
                             <MathText text={mq.prompt} />
                           </div>
                         </div>
-                        <ChevronRight className={`w-4 h-4 shrink-0 transition-transform ${isOpen ? 'rotate-90' : ''}`} />
+                        <ChevronRight
+                          className={`w-5 h-5 shrink-0 transition-transform ${isOpen ? 'rotate-90' : ''}`}
+                        />
                       </button>
                       {isOpen && (
-                        <div className="px-4 pb-3.5 pt-1 text-sm border-t border-rose-200/70 dark:border-rose-900/50 text-slate-700 dark:text-slate-200">
+                        <div className="px-4 pb-3.5 pt-2 text-[14.5px] border-t border-rose-200/70 dark:border-rose-900/50 text-slate-800 dark:text-slate-100">
                           <MathText text={mq.explanation} />
                         </div>
                       )}
@@ -628,11 +707,11 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
   return (
     <div className="fixed inset-0 z-50 bg-white dark:bg-[#131F24] flex flex-col pt-safe">
       {/* TOP BAR */}
-      <header className="px-4 pt-2 pb-3 flex items-center gap-3 max-w-2xl mx-auto w-full">
+      <header className="px-3.5 pt-2 pb-3 flex items-center gap-2.5 max-w-2xl mx-auto w-full">
         <button
           onClick={onExit}
-          aria-label="Cerrar lección"
-          className="p-2 -ml-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 active:scale-95"
+          aria-label="Cerrar sesión"
+          className="p-2 -ml-1 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 active:scale-95"
         >
           <X className="w-6 h-6" />
         </button>
@@ -650,14 +729,28 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
           </div>
         </div>
 
-        {/* Right Status (Timer or Combo or Hearts) */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Formula / Normal Table Quick Drawer Button */}
+        <button
+          type="button"
+          onClick={() => {
+            playTapSound(soundEnabled);
+            setDrawerOpen(true);
+          }}
+          title="Abrir Tabla Φ(z) y Formulario EX2"
+          className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300 text-xs font-black shrink-0"
+        >
+          <BookOpen className="w-4 h-4" />
+          <span>Φ(z)</span>
+        </button>
+
+        {/* Right Status */}
+        <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
           {remainingSeconds !== null && (
             <div
-              className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-extrabold ${
+              className={`flex items-center gap-1 px-2 py-1 rounded-xl text-xs font-black ${
                 remainingSeconds < 120
                   ? 'bg-rose-100 text-rose-600 dark:bg-rose-950 dark:text-rose-300'
-                  : 'bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300'
+                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
               }`}
             >
               <Timer className="w-3.5 h-3.5" />
@@ -672,16 +765,16 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
             </div>
           )}
 
-          {session.mode !== 'exam' && (
-            <div className="flex items-center gap-1 text-rose-500 font-extrabold text-sm">
-              {heartsMode === 'unlimited' ? (
-                <span className="flex items-center gap-0.5 px-2 py-0.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-500">
+          {(isSurvival || session.mode !== 'exam') && (
+            <div className="flex items-center gap-1 text-rose-500 font-black text-sm">
+              {!isSurvival && heartsMode === 'unlimited' ? (
+                <span className="flex items-center gap-0.5 px-2 py-1 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-500">
                   <Heart className="w-4 h-4 fill-rose-500" />
                   <InfinityIcon className="w-4 h-4" />
                 </span>
               ) : (
-                <span className="flex items-center gap-1">
-                  <Heart className="w-5 h-5 fill-rose-500" />
+                <span className="flex items-center gap-1 px-2 py-1 rounded-xl bg-rose-50 dark:bg-rose-950/40">
+                  <Heart className="w-4 h-4 fill-rose-500" />
                   {hearts}
                 </span>
               )}
@@ -693,52 +786,54 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
       {/* RETRY BANNER */}
       {isRetryRound && (
         <div className="px-4 pb-2 max-w-2xl mx-auto w-full">
-          <div className="rounded-xl bg-amber-100 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 px-3 py-1.5 text-xs font-extrabold text-amber-800 dark:text-amber-200 flex items-center gap-2">
-            <RotateCcw className="w-3.5 h-3.5" />
-            Repasemos los ejercicios que fallaste antes ({currentIndex - totalUnique + 1} de {queue.length - totalUnique})
+          <div className="rounded-xl bg-amber-100 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 px-3.5 py-2 text-xs font-extrabold text-amber-800 dark:text-amber-200 flex items-center gap-2">
+            <RotateCcw className="w-4 h-4 shrink-0" />
+            Repasando tus fallos ({currentIndex - totalUnique + 1} de {queue.length - totalUnique})
           </div>
         </div>
       )}
 
       {/* MAIN EXERCISE BODY */}
-      <main className="flex-1 overflow-y-auto px-4 pb-44 max-w-2xl mx-auto w-full">
+      <main className="flex-1 overflow-y-auto px-4 pb-52 max-w-2xl mx-auto w-full">
         {/* Source & Type Badges */}
-        <div className="flex flex-wrap items-center gap-2 mb-3">
+        <div className="flex flex-wrap items-center gap-2 mb-3.5">
           <span
-            className="text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-lg text-white"
+            className="text-xs font-black uppercase tracking-wide px-2.5 py-1 rounded-lg text-white"
             style={{ backgroundColor: session.accentColor }}
           >
             {QUESTION_TYPE_LABELS[currentQuestion.type]}
           </span>
-          <span className="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+          <span className="text-xs font-extrabold px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
             {currentQuestion.sourceTag}
           </span>
-          <span className="ml-auto text-xs font-bold text-slate-400">
-            {Math.min(answeredUniqueCount + (feedback.checked ? 0 : 1), totalUnique)}/{totalUnique}
+          <span className="ml-auto text-xs font-black text-slate-400 tabular-nums">
+            {isSurvival
+              ? `#${currentIndex + 1}`
+              : `${Math.min(answeredUniqueCount + (feedback.checked ? 0 : 1), totalUnique)}/${totalUnique}`}
           </span>
         </div>
 
-        {/* Optional Problem Context Box */}
+        {/* Context Box */}
         {currentQuestion.contextBox && (
           <div
-            className="mb-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-3.5 text-sm leading-relaxed"
+            className="mb-4 rounded-2xl bg-slate-50 dark:bg-slate-800/75 border border-slate-200 dark:border-slate-700 p-4 text-[15px] text-slate-800 dark:text-slate-100"
             style={{ borderLeftWidth: '5px', borderLeftColor: session.accentColor }}
           >
-            <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-1">
-              Datos del problema
+            <div className="text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+              Datos del EX2
             </div>
             <MathText text={currentQuestion.contextBox} />
           </div>
         )}
 
         {/* Question Prompt */}
-        <h2 className="text-[17px] sm:text-lg font-extrabold leading-snug mb-4">
+        <h2 className="text-[18px] sm:text-[19px] font-extrabold leading-relaxed mb-5 text-slate-900 dark:text-white">
           <MathText text={currentQuestion.prompt} />
         </h2>
 
         {/* === MECHANIC 1: MULTIPLE CHOICE === */}
         {currentQuestion.type === 'multiple_choice' && (
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             {mcShuffled.map(({ opt, origIdx }, dispIdx) => {
               const isSelected = selectedMc === origIdx;
               const isCorrectOption = origIdx === currentQuestion.correctIndex;
@@ -748,16 +843,16 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
               if (feedback.checked) {
                 if (isCorrectOption) {
                   cardClass =
-                    'border-2 border-[#58CC02] border-b-4 bg-[#D7FFB8]/60 dark:bg-[#193A1E] text-[#2F6E00] dark:text-[#A5F36B]';
+                    'border-2 border-[#58CC02] border-b-4 bg-[#D7FFB8]/65 dark:bg-[#193A1E] text-[#285E00] dark:text-[#B4F87D]';
                 } else if (isSelected && !isCorrectOption) {
                   cardClass =
-                    'border-2 border-rose-500 border-b-4 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 animate-duo-shake';
+                    'border-2 border-rose-500 border-b-4 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-200 animate-duo-shake';
                 } else {
                   cardClass = 'border-2 border-slate-200/60 dark:border-slate-800 opacity-55';
                 }
               } else if (isSelected) {
                 cardClass =
-                  'border-2 border-[#1CB0F6] border-b-4 bg-sky-50 dark:bg-sky-950/40 text-sky-900 dark:text-sky-100';
+                  'border-2 border-[#1CB0F6] border-b-4 bg-sky-50 dark:bg-sky-950/40 text-sky-950 dark:text-sky-100';
               }
 
               return (
@@ -769,10 +864,10 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                     triggerHaptic('tap', hapticsEnabled);
                     setSelectedMc(origIdx);
                   }}
-                  className={`duo-btn w-full text-left rounded-2xl p-3.5 flex items-start gap-3 transition-colors ${cardClass}`}
+                  className={`duo-btn w-full text-left rounded-2xl p-4 flex items-start gap-3.5 transition-colors ${cardClass}`}
                 >
                   <span
-                    className={`w-7 h-7 shrink-0 rounded-lg border-2 flex items-center justify-center text-xs font-black mt-0.5 ${
+                    className={`w-8 h-8 shrink-0 rounded-xl border-2 flex items-center justify-center text-xs font-black mt-0.5 ${
                       isSelected && !feedback.checked
                         ? 'border-[#1CB0F6] bg-[#1CB0F6] text-white'
                         : feedback.checked && isCorrectOption
@@ -784,7 +879,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                   >
                     {String.fromCharCode(65 + dispIdx)}
                   </span>
-                  <div className="flex-1 text-[15px] font-semibold leading-snug">
+                  <div className="flex-1 min-w-0 text-[15.5px] font-semibold leading-relaxed">
                     <MathText text={opt} />
                   </div>
                 </button>
@@ -793,16 +888,16 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
           </div>
         )}
 
-        {/* === MECHANIC 2: TRUE / FALSE (TRAMPAS) === */}
+        {/* === MECHANIC 2: TRUE / FALSE === */}
         {currentQuestion.type === 'true_false' && (
-          <div className="space-y-3">
+          <div className="space-y-3.5">
             {currentQuestion.trapLabel && (
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 text-xs font-extrabold">
-                <AlertTriangle className="w-3.5 h-3.5" />
-                {currentQuestion.trapLabel}
+              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 text-xs font-black">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <MathText text={currentQuestion.trapLabel} />
               </div>
             )}
-            <div className="grid grid-cols-2 gap-3 pt-1">
+            <div className="grid grid-cols-2 gap-3.5 pt-1">
               {[
                 { val: true, label: 'Verdadero', icon: CheckCircle2 },
                 { val: false, label: 'Falso', icon: XCircle },
@@ -814,7 +909,8 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
 
                 if (feedback.checked) {
                   if (isRight) cls = 'border-2 border-[#58CC02] border-b-4 bg-[#D7FFB8]/70 dark:bg-[#193A1E]';
-                  else if (isSelected) cls = 'border-2 border-rose-500 border-b-4 bg-rose-50 dark:bg-rose-950/50 animate-duo-shake';
+                  else if (isSelected)
+                    cls = 'border-2 border-rose-500 border-b-4 bg-rose-50 dark:bg-rose-950/50 animate-duo-shake';
                   else cls = 'border-2 border-slate-200 dark:border-slate-800 opacity-50';
                 } else if (isSelected) {
                   cls = 'border-2 border-[#1CB0F6] border-b-4 bg-sky-50 dark:bg-sky-950/40';
@@ -831,12 +927,8 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                     }}
                     className={`duo-btn rounded-2xl p-5 flex flex-col items-center justify-center gap-2 ${cls}`}
                   >
-                    <Icon
-                      className={`w-8 h-8 ${
-                        val ? 'text-[#58CC02]' : 'text-rose-500'
-                      }`}
-                    />
-                    <span className="font-extrabold text-base">{label}</span>
+                    <Icon className={`w-9 h-9 ${val ? 'text-[#58CC02]' : 'text-rose-500'}`} />
+                    <span className="font-black text-base">{label}</span>
                   </button>
                 );
               })}
@@ -844,15 +936,13 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
           </div>
         )}
 
-        {/* === MECHANIC 3: FILL IN THE BLANK (WORD/FORMULA BANK) === */}
+        {/* === MECHANIC 3: FILL IN THE BLANK === */}
         {currentQuestion.type === 'fill_blank' && (
           <div className="space-y-5">
-            <div className="rounded-2xl border-2 border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-[#1B2B33] p-4 leading-loose text-[15px] font-semibold">
+            <div className="rounded-2xl border-2 border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-[#1B2B33] p-4 leading-[2.7] text-[16px] font-semibold">
               {currentQuestion.template.split(/(___\d+___)/g).map((part, idx) => {
                 const match = part.match(/^___(\d+)___$/);
-                if (!match) {
-                  return <MathText key={idx} text={part} />;
-                }
+                if (!match) return <MathText key={idx} text={part} />;
                 const slotIdx = Number(match[1]);
                 const bankId = filledBlanks[slotIdx];
                 const tile = bankId !== null ? fillBank.find((b) => b.id === bankId) : null;
@@ -860,14 +950,14 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                   feedback.checked && tile?.text === currentQuestion.blanks[slotIdx];
 
                 let slotClass =
-                  'border-2 border-dashed border-slate-400 dark:border-slate-500 bg-white/80 dark:bg-slate-900/50 text-slate-400 min-w-[78px]';
+                  'border-2 border-dashed border-slate-400 dark:border-slate-500 bg-white/90 dark:bg-slate-900/50 text-slate-400 min-w-[84px]';
                 if (tile) {
                   slotClass =
-                    'border-2 border-[#1CB0F6] border-b-4 bg-sky-50 dark:bg-sky-950/60 text-sky-900 dark:text-sky-100';
+                    'border-2 border-[#1CB0F6] border-b-4 bg-sky-50 dark:bg-sky-950/60 text-sky-950 dark:text-sky-100';
                 }
                 if (feedback.checked) {
                   slotClass = isSlotCorrect
-                    ? 'border-2 border-[#58CC02] border-b-4 bg-[#D7FFB8] dark:bg-[#193A1E] text-[#2F6E00] dark:text-[#A5F36B]'
+                    ? 'border-2 border-[#58CC02] border-b-4 bg-[#D7FFB8] dark:bg-[#193A1E] text-[#2B6400] dark:text-[#B4F87D]'
                     : 'border-2 border-rose-500 border-b-4 bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-200';
                 }
 
@@ -877,7 +967,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                     type="button"
                     disabled={feedback.checked || !tile}
                     onClick={() => handleClearSlot(slotIdx)}
-                    className={`inline-flex items-center justify-center align-middle mx-1 my-1 px-3 py-1 rounded-xl text-sm font-extrabold transition-all ${slotClass}`}
+                    className={`inline-flex items-center justify-center align-middle mx-1.5 my-1 px-3.5 py-1.5 min-h-[42px] rounded-xl text-[15px] font-extrabold transition-all ${slotClass}`}
                   >
                     {tile ? <MathText text={tile.text} /> : `#${slotIdx + 1}`}
                   </button>
@@ -886,10 +976,10 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
             </div>
 
             <div>
-              <div className="text-xs font-extrabold uppercase tracking-wide text-slate-400 mb-2">
-                Toca las fichas para completar los espacios
+              <div className="text-xs font-black uppercase tracking-wide text-slate-500 dark:text-slate-400 mb-2.5">
+                Toca las fichas matemáticas para completar
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2.5">
                 {fillBank.map((tile) => {
                   const used = filledBlanks.includes(tile.id);
                   return (
@@ -898,7 +988,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                       type="button"
                       disabled={feedback.checked || used}
                       onClick={() => handleSelectTile(tile.id)}
-                      className={`duo-btn px-3.5 py-2.5 rounded-2xl text-sm font-bold border-2 border-b-4 transition-all ${
+                      className={`duo-btn px-4 py-2.5 min-h-[46px] rounded-2xl text-[15px] font-bold border-2 border-b-4 transition-all ${
                         used
                           ? 'bg-slate-200/70 dark:bg-slate-800/60 border-slate-200 dark:border-slate-800 text-transparent select-none'
                           : 'bg-white dark:bg-[#1B2B33] border-slate-200 dark:border-slate-700 hover:border-[#1CB0F6]'
@@ -915,10 +1005,10 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
           </div>
         )}
 
-        {/* === MECHANIC 4: WRITE / INPUT ANSWER + MATH KEYPAD === */}
+        {/* === MECHANIC 4: WRITE / INPUT === */}
         {currentQuestion.type === 'input' && (
-          <div className="space-y-3">
-            <div className="relative">
+          <div className="space-y-3.5">
+            <div>
               <input
                 type="text"
                 inputMode={currentQuestion.keypadMode === 'numeric' ? 'decimal' : 'text'}
@@ -928,8 +1018,8 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && canCheck) handleCheck();
                 }}
-                placeholder={currentQuestion.placeholder ?? 'Escribe tu respuesta (ej. 0.25, 1/4, lambda*t)...'}
-                className={`w-full rounded-2xl border-2 px-4 py-4 text-lg font-bold outline-none transition-colors bg-slate-50 dark:bg-[#1B2B33] ${
+                placeholder={currentQuestion.placeholder ?? 'Escribe tu respuesta (ej. 0.25, 8/15, e^-3)...'}
+                className={`w-full rounded-2xl border-2 px-4 py-4 text-xl font-black tabular-nums outline-none transition-colors bg-slate-50 dark:bg-[#1B2B33] ${
                   feedback.checked
                     ? feedback.isCorrect
                       ? 'border-[#58CC02] bg-[#D7FFB8]/40 dark:bg-[#193A1E]'
@@ -938,35 +1028,37 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                 }`}
               />
               {currentQuestion.unitHint && (
-                <div className="mt-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                <div className="mt-2 text-xs font-bold text-slate-500 dark:text-slate-400">
                   Formato aceptado: <MathText text={currentQuestion.unitHint} />
                 </div>
               )}
             </div>
 
-            {/* Quick Math Keypad for Android */}
             {!feedback.checked && currentQuestion.keypadMode !== 'text' && (
-              <div className="rounded-2xl bg-slate-100 dark:bg-slate-800/80 p-2.5">
-                <div className="flex items-center justify-between mb-1.5 px-1">
-                  <span className="text-[11px] font-extrabold uppercase tracking-wide text-slate-400">
+              <div className="rounded-2xl bg-slate-100 dark:bg-slate-800/80 p-3">
+                <div className="flex items-center justify-between mb-2 px-1">
+                  <span className="text-xs font-black uppercase tracking-wide text-slate-500 dark:text-slate-400">
                     Teclado matemático rápido
                   </span>
                   <button
                     type="button"
                     onClick={() => setInputText((prev) => prev.slice(0, -1))}
-                    className="flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-rose-500 px-2 py-0.5 rounded-lg"
+                    className="flex items-center gap-1 text-xs font-extrabold text-slate-600 dark:text-slate-300 hover:text-rose-500 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900"
                   >
-                    <Delete className="w-3.5 h-3.5" />
+                    <Delete className="w-4 h-4" />
                     Borrar
                   </button>
                 </div>
-                <div className="grid grid-cols-6 gap-1.5">
-                  {(currentQuestion.keypadMode === 'numeric' ? MATH_KEYS_NUMERIC : MATH_KEYS_SYMBOLIC).map((key) => (
+                <div className="grid grid-cols-6 gap-2">
+                  {(currentQuestion.keypadMode === 'numeric'
+                    ? MATH_KEYS_NUMERIC
+                    : MATH_KEYS_SYMBOLIC
+                  ).map((key) => (
                     <button
                       key={key}
                       type="button"
                       onClick={() => insertMathKey(key)}
-                      className="duo-btn py-2 rounded-xl bg-white dark:bg-[#1B2B33] border border-slate-200 dark:border-slate-700 border-b-2 text-sm font-extrabold active:bg-sky-50"
+                      className="duo-btn py-2.5 rounded-xl bg-white dark:bg-[#1B2B33] border border-slate-200 dark:border-slate-700 border-b-2 text-base font-black active:bg-sky-50"
                     >
                       {key}
                     </button>
@@ -980,13 +1072,12 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
         {/* === MECHANIC 5: MATCHING PAIRS === */}
         {currentQuestion.type === 'matching' && matchingData && (
           <div className="space-y-3">
-            <div className="text-xs font-bold text-slate-500 dark:text-slate-400">
+            <div className="text-[13px] font-bold text-slate-600 dark:text-slate-300">
               Toca un elemento de la izquierda y luego su pareja a la derecha ({Object.keys(matchedPairs).length}/
-              {currentQuestion.pairs.length} emparejados)
+              {currentQuestion.pairs.length})
             </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              {/* Left Column */}
-              <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2.5">
                 {matchingData.leftItems.map((item) => {
                   const isMatched = matchedPairs[item.origIdx] !== undefined;
                   const isSelected = matchSelectedLeft === item.origIdx;
@@ -1001,13 +1092,13 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                         triggerHaptic('tap', hapticsEnabled);
                         setMatchSelectedLeft(item.origIdx);
                       }}
-                      className={`duo-btn w-full min-h-[60px] px-3 py-2.5 rounded-2xl border-2 border-b-4 text-left text-xs sm:text-sm font-bold transition-all ${
+                      className={`duo-btn w-full min-h-[68px] px-3 py-3 rounded-2xl border-2 border-b-4 text-center text-[14.5px] font-bold transition-all flex items-center justify-center ${
                         isMatched
-                          ? 'border-[#58CC02]/40 bg-[#D7FFB8]/40 dark:bg-[#193A1E]/40 opacity-55'
+                          ? 'border-[#58CC02]/40 bg-[#D7FFB8]/40 dark:bg-[#193A1E]/40 opacity-50'
                           : isWrong
                           ? 'border-rose-500 bg-rose-100 dark:bg-rose-950/60 animate-duo-shake'
                           : isSelected
-                          ? 'border-[#1CB0F6] bg-sky-50 dark:bg-sky-950/50 text-sky-900 dark:text-sky-100'
+                          ? 'border-[#1CB0F6] bg-sky-50 dark:bg-sky-950/50 text-sky-950 dark:text-sky-100'
                           : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1B2B33]'
                       }`}
                     >
@@ -1017,8 +1108,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                 })}
               </div>
 
-              {/* Right Column */}
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {matchingData.rightItems.map((item) => {
                   const isMatched = Object.values(matchedPairs).includes(item.origIdx);
                   const isWrong = matchWrongFlash?.right === item.origIdx;
@@ -1028,9 +1118,9 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                       key={item.origIdx}
                       disabled={feedback.checked || isMatched || matchSelectedLeft === null}
                       onClick={() => handleMatchRightClick(item.origIdx)}
-                      className={`duo-btn w-full min-h-[60px] px-3 py-2.5 rounded-2xl border-2 border-b-4 text-left text-xs sm:text-sm font-bold transition-all ${
+                      className={`duo-btn w-full min-h-[68px] px-3 py-3 rounded-2xl border-2 border-b-4 text-center text-[14.5px] font-bold transition-all flex items-center justify-center ${
                         isMatched
-                          ? 'border-[#58CC02]/40 bg-[#D7FFB8]/40 dark:bg-[#193A1E]/40 opacity-55'
+                          ? 'border-[#58CC02]/40 bg-[#D7FFB8]/40 dark:bg-[#193A1E]/40 opacity-50'
                           : isWrong
                           ? 'border-rose-500 bg-rose-100 dark:bg-rose-950/60 animate-duo-shake'
                           : matchSelectedLeft !== null
@@ -1051,15 +1141,15 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
         {currentQuestion.type === 'order_steps' && (
           <div className="space-y-4">
             <div className="space-y-2">
-              <div className="text-xs font-extrabold uppercase tracking-wide text-slate-400">
+              <div className="text-xs font-black uppercase tracking-wide text-slate-500 dark:text-slate-400">
                 Tu secuencia ordenada ({orderSelected.length}/{currentQuestion.steps.length})
               </div>
               {orderSelected.length === 0 ? (
-                <div className="rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 p-4 text-center text-sm text-slate-400 font-semibold">
-                  Toca los pasos de abajo en el orden lógico correcto
+                <div className="rounded-2xl border-2 border-dashed border-slate-300 dark:border-slate-700 p-4 text-center text-[14.5px] text-slate-400 font-semibold">
+                  Toca los pasos de abajo en el orden lógico de demostración
                 </div>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   {orderSelected.map((origIdx, pos) => {
                     const text = currentQuestion.steps[origIdx];
                     const isRightPos = feedback.checked && origIdx === pos;
@@ -1068,7 +1158,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                         key={origIdx}
                         disabled={feedback.checked}
                         onClick={() => handlePickOrderStep(origIdx)}
-                        className={`duo-btn w-full text-left rounded-2xl p-3 border-2 border-b-4 flex items-start gap-2.5 text-sm font-semibold ${
+                        className={`duo-btn w-full text-left rounded-2xl p-3.5 border-2 border-b-4 flex items-start gap-3 text-[15px] font-semibold ${
                           feedback.checked
                             ? isRightPos
                               ? 'border-[#58CC02] bg-[#D7FFB8]/60 dark:bg-[#193A1E]'
@@ -1076,10 +1166,10 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                             : 'border-[#1CB0F6] bg-sky-50 dark:bg-sky-950/40'
                         }`}
                       >
-                        <span className="w-6 h-6 shrink-0 rounded-full bg-[#1CB0F6] text-white text-xs font-black flex items-center justify-center">
+                        <span className="w-7 h-7 shrink-0 rounded-full bg-[#1CB0F6] text-white text-xs font-black flex items-center justify-center mt-0.5">
                           {pos + 1}
                         </span>
-                        <span className="flex-1">
+                        <span className="flex-1 min-w-0">
                           <MathText text={text} />
                         </span>
                       </button>
@@ -1089,19 +1179,18 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
               )}
             </div>
 
-            <div className="space-y-2">
-              <div className="text-xs font-extrabold uppercase tracking-wide text-slate-400">
+            <div className="space-y-2.5">
+              <div className="text-xs font-black uppercase tracking-wide text-slate-500 dark:text-slate-400">
                 Pasos disponibles
               </div>
               {orderPool.map((item) => {
-                const picked = orderSelected.includes(item.origIdx);
-                if (picked) return null;
+                if (orderSelected.includes(item.origIdx)) return null;
                 return (
                   <button
                     key={item.origIdx}
                     disabled={feedback.checked}
                     onClick={() => handlePickOrderStep(item.origIdx)}
-                    className="duo-btn w-full text-left rounded-2xl p-3 border-2 border-b-4 border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1B2B33] text-sm font-semibold"
+                    className="duo-btn w-full text-left rounded-2xl p-3.5 border-2 border-b-4 border-slate-200 dark:border-slate-700 bg-white dark:bg-[#1B2B33] text-[15px] font-semibold"
                   >
                     <MathText text={item.text} />
                   </button>
@@ -1111,8 +1200,8 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
           </div>
         )}
 
-        {/* HINT BUTTON (hidden during Exam mode) */}
-        {currentQuestion.hint && !feedback.checked && session.mode !== 'exam' && (
+        {/* HINT BUTTON (hidden in Exam & Survival) */}
+        {currentQuestion.hint && !feedback.checked && session.mode !== 'exam' && !isSurvival && (
           <div className="mt-5">
             {!showHint ? (
               <button
@@ -1121,14 +1210,14 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                   playTapSound(soundEnabled);
                   setShowHint(true);
                 }}
-                className="inline-flex items-center gap-1.5 text-xs font-extrabold text-amber-600 dark:text-amber-400 hover:underline"
+                className="inline-flex items-center gap-1.5 text-[13px] font-black text-amber-600 dark:text-amber-400 hover:underline"
               >
                 <Lightbulb className="w-4 h-4" />
-                Ver pista de la guía
+                Ver pista del EX2
               </button>
             ) : (
-              <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-3 text-sm text-amber-900 dark:text-amber-100 animate-duo-pop">
-                <div className="text-[11px] font-extrabold uppercase text-amber-600 dark:text-amber-400 mb-0.5 flex items-center gap-1">
+              <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-3.5 text-[14.5px] text-amber-950 dark:text-amber-100 animate-duo-pop">
+                <div className="text-xs font-black uppercase text-amber-600 dark:text-amber-400 mb-1 flex items-center gap-1">
                   <Lightbulb className="w-3.5 h-3.5" /> Pista
                 </div>
                 <MathText text={currentQuestion.hint} />
@@ -1146,7 +1235,7 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
               <button
                 disabled={!canCheck}
                 onClick={handleCheck}
-                className={`duo-btn w-full py-3.5 rounded-2xl font-black tracking-wide text-base transition-all ${
+                className={`duo-btn w-full py-4 rounded-2xl font-black tracking-wide text-base transition-all ${
                   canCheck
                     ? 'text-white shadow-sm'
                     : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-600 border-b-4 border-slate-300 dark:border-slate-900 cursor-not-allowed'
@@ -1165,32 +1254,40 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
           <div
             className={`animate-duo-slide-up border-t-2 px-4 pt-4 pb-safe shadow-2xl ${
               feedback.isCorrect
-                ? 'bg-[#D7FFB8] dark:bg-[#17351B] border-[#58CC02] text-[#2B6400] dark:text-[#BDF88E]'
-                : 'bg-[#FFDFE0] dark:bg-[#3A161A] border-rose-500 text-rose-900 dark:text-rose-100'
+                ? 'bg-[#D7FFB8] dark:bg-[#17351B] border-[#58CC02] text-[#285E00] dark:text-[#C4FA96]'
+                : 'bg-[#FFDFE0] dark:bg-[#3A161A] border-rose-500 text-rose-950 dark:text-rose-100'
             }`}
           >
             <div className="max-w-2xl mx-auto space-y-3">
-              <div className="flex items-start gap-2.5">
+              <div className="flex items-start gap-3">
                 <div
                   className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
                     feedback.isCorrect ? 'bg-[#58CC02] text-white' : 'bg-rose-500 text-white'
                   }`}
                 >
-                  {feedback.isCorrect ? <Check className="w-5 h-5 stroke-[3]" /> : <X className="w-5 h-5 stroke-[3]" />}
+                  {feedback.isCorrect ? (
+                    <Check className="w-5 h-5 stroke-[3]" />
+                  ) : (
+                    <X className="w-5 h-5 stroke-[3]" />
+                  )}
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="font-black text-lg leading-tight">
-                    {feedback.isCorrect ? feedback.praise : 'Solución oficial de la guía:'}
+                    {feedback.isCorrect
+                      ? feedback.praise
+                      : isSurvival && outOfHearts
+                      ? '¡Fin de la racha!'
+                      : 'Respuesta oficial del EX2:'}
                   </div>
                   {!feedback.isCorrect && feedback.correctDisplay && (
-                    <div className="mt-1 px-3 py-1.5 rounded-xl bg-white/70 dark:bg-black/25 text-sm font-extrabold">
+                    <div className="mt-1.5 px-3.5 py-2 rounded-xl bg-white/80 dark:bg-black/30 text-[15px] font-extrabold text-slate-900 dark:text-white">
                       <MathText text={feedback.correctDisplay} />
                     </div>
                   )}
                 </div>
               </div>
 
-              <div className="max-h-36 overflow-y-auto rounded-xl bg-white/65 dark:bg-black/20 px-3 py-2 text-xs sm:text-sm leading-relaxed text-slate-800 dark:text-slate-100">
+              <div className="max-h-48 overflow-y-auto rounded-xl bg-white/75 dark:bg-black/25 px-3.5 py-2.5 text-[14.5px] leading-relaxed text-slate-800 dark:text-slate-100">
                 <MathText text={currentQuestion.explanation} />
               </div>
 
@@ -1202,12 +1299,19 @@ export const LessonPlayer: React.FC<LessonPlayerProps> = ({
                     : 'bg-rose-500 border-b-4 border-rose-700'
                 }`}
               >
-                {currentIndex + 1 >= queue.length ? 'VER RESULTADOS' : 'CONTINUAR'}
+                {outOfHearts && isSurvival
+                  ? 'VER RESULTADO FINAL'
+                  : currentIndex + 1 >= queue.length
+                  ? 'VER RESULTADOS'
+                  : 'CONTINUAR'}
               </button>
             </div>
           </div>
         )}
       </footer>
+
+      {/* QUICK FORMULA & PHI(Z) DRAWER */}
+      <FormulaDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} />
     </div>
   );
 };

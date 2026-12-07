@@ -12,9 +12,9 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['icon-192.png', 'icon-512.png', 'icon-maskable.png', 'apple-touch-icon.png'],
       manifest: {
-        name: 'PAD·Duo — Procesamiento Aleatorio Discreto',
-        short_name: 'PAD·Duo',
-        description: 'App tipo Duolingo para repasar teoría y ejercicios de las 4 guías de 1EST20 (PUCP)',
+        name: 'PAD·Duo EX2 — 1EST20 PUCP',
+        short_name: 'PAD·EX2',
+        description: 'App Android gamificada 100% enfocada en los 5 exámenes reales EX2 de Procesamiento Aleatorio Discreto (2024-1 a 2026-1).',
         theme_color: '#58CC02',
         background_color: '#FFFFFF',
         display: 'standalone',

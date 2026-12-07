@@ -3,13 +3,35 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+:root {
+  --pad-scale: 1;
+}
+
+html[data-font-scale="large"] {
+  --pad-scale: 1.09;
+  font-size: 17px;
+}
+
+html[data-font-scale="xlarge"] {
+  --pad-scale: 1.18;
+  font-size: 18.5px;
+}
+
 @layer base {
   html,
   body {
-    font-family: 'Nunito', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, 'Roboto', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
     overscroll-behavior-y: contain;
     -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+    text-rendering: optimizeLegibility;
+    overflow-x: hidden;
   }
+}
+
+/* Crisp tabular digits for timers, XP, grades, and probability tables */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Tactile Duolingo-style 3D button press */
@@ -21,10 +43,10 @@
   transform: translateY(3px);
 }
 
-/* Gentle animations */
+/* Animations */
 @keyframes duo-pop {
-  0% { transform: scale(0.92); opacity: 0.7; }
-  60% { transform: scale(1.04); opacity: 1; }
+  0% { transform: scale(0.93); opacity: 0.7; }
+  65% { transform: scale(1.03); opacity: 1; }
   100% { transform: scale(1); opacity: 1; }
 }
 
@@ -37,7 +59,7 @@
 }
 
 @keyframes duo-slide-up {
-  from { transform: translateY(100%); opacity: 0.6; }
+  from { transform: translateY(100%); opacity: 0.7; }
   to { transform: translateY(0); opacity: 1; }
 }
 
@@ -47,31 +69,87 @@
 }
 
 .animate-duo-pop {
-  animation: duo-pop 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: duo-pop 230ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .animate-duo-shake {
-  animation: duo-shake 340ms ease-in-out;
+  animation: duo-shake 320ms ease-in-out;
 }
 
 .animate-duo-slide-up {
-  animation: duo-slide-up 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: duo-slide-up 230ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .animate-duo-float {
   animation: duo-float 2.4s ease-in-out infinite;
 }
 
-/* KaTeX responsiveness on small Android screens */
-.katex-display {
-  margin: 0.35em 0 !important;
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding-bottom: 2px;
+/* ================================================================
+   KaTeX Mobile Typography & Alignment Polish
+   - Inline math stays truly inline (no overflow-x:auto baseline shift!)
+   - Generous line-height prevents fractions/exponents from colliding
+   - Display math scrolls horizontally smoothly on narrow phones
+   ================================================================ */
+.math-prose {
+  line-height: 1.6;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
-.katex {
-  font-size: 1.03em;
+.math-inline {
+  display: inline;
+  white-space: normal;
+}
+
+.math-inline .katex {
+  font-size: 1.11em;
+  line-height: 1.35;
+}
+
+/* Allow long inline math expressions to break at relations/operators gracefully */
+.math-inline .katex-html {
+  white-space: normal;
+}
+
+.math-display-wrap {
+  display: block;
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: visible;
+  -webkit-overflow-scrolling: touch;
+  text-align: center;
+}
+
+.math-display-wrap .katex-display {
+  margin: 0.15em 0 !important;
+  overflow: visible;
+  padding: 0.15rem 0.25rem;
+}
+
+.math-display-wrap .katex-display > .katex {
+  font-size: 1.14em;
+  line-height: 1.4;
+  display: inline-block;
+  text-align: center;
+}
+
+/* Keep KaTeX inside buttons/tiles cleanly centered and readable */
+button .math-inline .katex {
+  font-size: 1.09em;
+}
+
+/* Hide noisy scrollbars on pill scrollers while preserving touch scroll */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* 3D Flashcard Flip */
+.perspective-1000 {
+  perspective: 1100px;
 }
 
 /* Safe area helpers for Android notched / gesture-bar screens */

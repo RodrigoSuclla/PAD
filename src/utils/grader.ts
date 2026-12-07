@@ -1,19 +1,19 @@
 import type { InputQuestion } from '../types/curriculum';
 
 /**
- * Safely evaluates simple numeric/math expressions like:
- * "1/5", "0,25", "2*pi", "e^-2", "exp(-2)", "sqrt(2)/2", "(1-0.2)^3", "3/4"
- * Returns NaN if expression contains non-numeric variables.
+ * Safely evaluates numeric/math expressions like:
+ * "1/5", "0,25", "439/75", "9*e^-6.5", "4e^-3", "e^-3", "sqrt(2)/2", "18.36", "3/8"
+ * Returns NaN if expression contains unresolved variables.
  */
 export function tryEvaluateNumeric(raw: string): number {
   let s = raw.trim().toLowerCase();
   if (!s) return Number.NaN;
 
-  // Replace Spanish decimal commas ONLY when between digits
+  // Replace Spanish decimal commas ONLY between digits
   s = s.replace(/(\d),(\d)/g, '$1.$2');
-  // Remove spaces and LaTeX wrapping if user typed $
+  // Remove spaces and LaTeX wrapping
   s = s.replace(/[\s$]/g, '');
-  // Normalize unicode symbols
+  // Normalize unicode math symbols
   s = s
     .replace(/−|–|—/g, '-')
     .replace(/×|·/g, '*')
@@ -25,7 +25,7 @@ export function tryEvaluateNumeric(raw: string): number {
     .replace(/√(\d+(\.\d+)?)/g, 'sqrt($1)')
     .replace(/%/g, '/100');
 
-  // Convert LaTeX \frac{a}{b} -> ((a)/(b))
+  // Convert common LaTeX constructs
   s = s.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, '(($1)/($2))');
   s = s.replace(/\\sqrt\{([^{}]+)\}/g, 'sqrt($1)');
   s = s.replace(/\\pi/g, 'pi');
@@ -33,14 +33,13 @@ export function tryEvaluateNumeric(raw: string): number {
   s = s.replace(/e\^\(([^)]+)\)/g, 'exp($1)');
   s = s.replace(/e\^(-?\d+(?:\.\d+)?(?:\/\d+(?:\.\d+)?)?)/g, 'exp($1)');
 
-  // Handle implicit multiplication: 2pi -> 2*pi, 2(3) -> 2*(3), )( -> )*(
+  // Implicit multiplication: 9exp(-6.5) -> 9*exp(-6.5), 2pi -> 2*pi, 2(3) -> 2*(3)
   s = s.replace(/(\d)(pi|sqrt|exp|ln|log|\()/g, '$1*$2');
   s = s.replace(/(\))(\d|pi|sqrt|exp|\()/g, '$1*$2');
 
-  // Replace caret with **
+  // Caret exponentiation
   s = s.replace(/\^/g, '**');
 
-  // Replace known constants/functions with Math.*
   const expr = s
     .replace(/\bpi\b/g, 'Math.PI')
     .replace(/\bexp\b/g, 'Math.exp')
@@ -49,7 +48,6 @@ export function tryEvaluateNumeric(raw: string): number {
     .replace(/\blog\b/g, 'Math.log10')
     .replace(/\be\b/g, 'Math.E');
 
-  // Strictly whitelist characters before evaluation
   const stripped = expr.replace(/Math\.(PI|E|exp|sqrt|log|log10)/g, '');
   if (!/^[0-9.+\-*/()]+$/.test(stripped)) {
     return Number.NaN;
@@ -64,9 +62,6 @@ export function tryEvaluateNumeric(raw: string): number {
   }
 }
 
-/**
- * Normalizes symbolic / text mathematical answers so equivalent forms match cleanly.
- */
 export function normalizeSymbolic(raw: string): string {
   return raw
     .trim()
@@ -77,6 +72,7 @@ export function normalizeSymbolic(raw: string): string {
     .replace(/[\s$]/g, '')
     .replace(/\\left|\\right/g, '')
     .replace(/\\cdot|\\times/g, '*')
+    .replace(/\\operatorname\{([^}]+)\}/g, '$1')
     .replace(/\\lambda/g, 'lambda')
     .replace(/\\mu/g, 'mu')
     .replace(/\\sigma/g, 'sigma')
@@ -85,6 +81,7 @@ export function normalizeSymbolic(raw: string): string {
     .replace(/\\pi/g, 'pi')
     .replace(/\\phi/g, 'phi')
     .replace(/\\rho/g, 'rho')
+    .replace(/\\min/g, 'min')
     .replace(/\\infty/g, 'inf')
     .replace(/λ/g, 'lambda')
     .replace(/μ/g, 'mu')
@@ -107,13 +104,11 @@ export function gradeInputQuestion(question: InputQuestion, userInput: string): 
   const trimmed = userInput.trim();
   if (!trimmed) return false;
 
-  // 1. Check direct symbolic / text matches
   const normUser = normalizeSymbolic(trimmed);
   for (const accepted of question.acceptedAnswers) {
     if (normalizeSymbolic(accepted) === normUser) {
       return true;
     }
-    // Also compare removing explicit '*' for cases like "lambda*t" vs "lambdat"
     const noMulAcc = normalizeSymbolic(accepted).replace(/\*/g, '');
     const noMulUser = normUser.replace(/\*/g, '');
     if (noMulAcc.length >= 2 && noMulAcc === noMulUser) {
@@ -121,7 +116,6 @@ export function gradeInputQuestion(question: InputQuestion, userInput: string): 
     }
   }
 
-  // 2. Check numeric equivalence (if question defines numericAnswer or any acceptedAnswer evaluates numerically)
   const userNum = tryEvaluateNumeric(trimmed);
   if (!Number.isNaN(userNum)) {
     const tol = question.tolerance ?? 0.005;
@@ -129,8 +123,6 @@ export function gradeInputQuestion(question: InputQuestion, userInput: string): 
       if (Math.abs(userNum - question.numericAnswer) <= tol) {
         return true;
       }
-      // Also handle if user entered percentage e.g. "25%" handled in tryEvaluateNumeric,
-      // or check relative tolerance for large numbers (> 50)
       if (Math.abs(question.numericAnswer) > 50) {
         const relTol = Math.abs(question.numericAnswer) * 0.005;
         if (Math.abs(userNum - question.numericAnswer) <= Math.max(tol, relTol)) {

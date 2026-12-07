@@ -5,20 +5,24 @@ import {
   Heart,
   Infinity as InfinityIcon,
   Moon,
+  Skull,
   Smartphone,
   Sun,
   Trash2,
+  Type,
   Vibrate,
   Volume2,
   VolumeX,
   Zap,
 } from 'lucide-react';
-import type { Guide, UserState } from '../types/curriculum';
+import type { Ex2Exam, FontScale, UserState } from '../types/curriculum';
 import { getRankInfo } from '../utils/storage';
+import { MathText } from './MathText';
 
 interface ProfileViewProps {
-  guides: Guide[];
+  exams: Ex2Exam[];
   totalQuestions: number;
+  totalProblems: number;
   userState: UserState;
   canInstallPwa: boolean;
   onInstallPwa: () => void;
@@ -28,8 +32,9 @@ interface ProfileViewProps {
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
-  guides,
+  exams,
   totalQuestions,
+  totalProblems,
   userState,
   canInstallPwa,
   onInstallPwa,
@@ -41,16 +46,23 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
 
   const rank = getRankInfo(userState.xp);
-  const totalLessons = guides.reduce((acc, g) => acc + g.lessons.length, 0);
-  const completedLessons = Object.values(userState.lessonProgress).filter((p) => p.completedCount > 0).length;
-  const masteredPct = totalQuestions > 0 ? Math.round((userState.masteredQuestionIds.length / totalQuestions) * 100) : 0;
+  const completedProblems = exams
+    .flatMap((e) => e.problems)
+    .filter((p) => (userState.lessonProgress[p.id]?.completedCount ?? 0) > 0).length;
+  const masteredPct =
+    totalQuestions > 0
+      ? Math.round((userState.masteredQuestionIds.length / totalQuestions) * 100)
+      : 0;
+  const masteredFlashcards = Object.values(userState.flashcardRatings).filter(
+    (r) => r === 'mastered'
+  ).length;
 
   const handleExport = () => {
     const blob = new Blob([JSON.stringify(userState, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `pad-duo-progreso-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `pad-duo-ex2-progreso-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
     setBackupMessage('Copia de seguridad descargada.');
@@ -82,7 +94,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         <div className="max-w-2xl mx-auto px-4 pt-3 pb-3">
           <h1 className="text-lg font-black leading-tight">Perfil y Ajustes</h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Tu avance en Procesamiento Aleatorio Discreto (1EST20 PUCP)
+            PAD·Duo EX2 · 1EST20 PUCP (2024-1 a 2026-1)
           </p>
         </div>
       </div>
@@ -95,15 +107,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               {rank.badge}
             </div>
             <div className="min-w-0">
-              <div className="text-[11px] font-black uppercase tracking-wider text-lime-100">Rango Actual</div>
+              <div className="text-xs font-black uppercase tracking-wider text-lime-100">Rango Actual</div>
               <h2 className="text-xl font-black leading-tight">{rank.title}</h2>
-              <div className="text-xs text-white/90 mt-1">
-                {userState.masteredQuestionIds.length} / {totalQuestions} preguntas dominadas ({masteredPct}%)
+              <div className="text-xs text-white/95 mt-1 tabular-nums">
+                {userState.masteredQuestionIds.length} / {totalQuestions} ejercicios dominados ({masteredPct}%)
               </div>
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-2.5 mt-4">
+          <div className="grid grid-cols-3 gap-2.5 mt-4 tabular-nums">
             <div className="rounded-2xl bg-black/15 p-2.5 text-center">
               <div className="flex items-center justify-center gap-1 text-amber-200 text-xs font-extrabold">
                 <Flame className="w-3.5 h-3.5 fill-amber-300 text-amber-300" /> Racha
@@ -117,60 +129,74 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <div className="text-xl font-black mt-0.5">{userState.xp}</div>
             </div>
             <div className="rounded-2xl bg-black/15 p-2.5 text-center">
-              <div className="text-lime-100 text-xs font-extrabold">Lecciones</div>
+              <div className="text-lime-100 text-xs font-extrabold">Problemas</div>
               <div className="text-xl font-black mt-0.5">
-                {completedLessons}/{totalLessons}
+                {completedProblems}/{totalProblems}
               </div>
             </div>
           </div>
         </section>
 
-        {/* INSTALL ANDROID PWA BANNER */}
-        <section className="rounded-2xl border-2 border-sky-200 dark:border-sky-900/60 bg-sky-50/70 dark:bg-sky-950/30 p-4 space-y-2">
-          <div className="flex items-center gap-2 font-black text-sm text-sky-900 dark:text-sky-100">
-            <Smartphone className="w-5 h-5 text-[#1CB0F6]" />
-            Instalar en tu celular Android (100% Offline)
-          </div>
-          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            Si abres esta app en <strong>Google Chrome en Android</strong>, toca el menú <strong>⋮ → «Instalar aplicación»</strong>{' '}
-            (o «Agregar a la pantalla de inicio») para tener el ícono nativo en tu celular y repasar sin internet.
-          </p>
-          {canInstallPwa && (
-            <button
-              onClick={onInstallPwa}
-              className="duo-btn mt-1 w-full py-2.5 rounded-xl bg-[#1CB0F6] border-b-4 border-[#1282B8] text-white font-black text-xs"
-            >
-              INSTALAR APP EN ESTE DISPOSITIVO
-            </button>
-          )}
-        </section>
-
-        {/* PER-GUIDE MASTERY */}
+        {/* ARCADE RECORDS */}
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2B33] p-4 space-y-3">
           <h3 className="text-xs font-black uppercase tracking-wider text-slate-400">
-            Dominio por cada una de las 4 Guías
+            Récords en Modos de Juego
           </h3>
-          {guides.map((g) => {
-            const gQuestions = g.lessons.flatMap((l) => l.questions);
-            const masteredCount = gQuestions.filter((q) => userState.masteredQuestionIds.includes(q.id)).length;
-            const pct = gQuestions.length > 0 ? Math.round((masteredCount / gQuestions.length) * 100) : 0;
-            const doneLessons = g.lessons.filter(
-              (l) => (userState.lessonProgress[l.id]?.completedCount ?? 0) > 0
+          <div className="grid grid-cols-3 gap-2.5 text-center tabular-nums">
+            <div className="rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 p-3">
+              <div className="text-[11px] font-black text-amber-700 dark:text-amber-300">⚡ Blitz</div>
+              <div className="text-lg font-black text-[#FF9600] mt-0.5">
+                {userState.arcade.bestBlitzScore}
+              </div>
+              <div className="text-[10px] font-bold text-slate-500">pts máx.</div>
+            </div>
+            <div className="rounded-2xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/60 p-3">
+              <div className="text-[11px] font-black text-rose-700 dark:text-rose-300 flex items-center justify-center gap-1">
+                <Skull className="w-3.5 h-3.5" /> Superv.
+              </div>
+              <div className="text-lg font-black text-rose-500 mt-0.5">
+                {userState.arcade.bestSurvivalStreak}
+              </div>
+              <div className="text-[10px] font-bold text-slate-500">racha máx.</div>
+            </div>
+            <div className="rounded-2xl bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-900/60 p-3">
+              <div className="text-[11px] font-black text-purple-700 dark:text-purple-300">🃏 Cards</div>
+              <div className="text-lg font-black text-purple-600 dark:text-purple-300 mt-0.5">
+                {masteredFlashcards}/{totalProblems}
+              </div>
+              <div className="text-[10px] font-bold text-slate-500">dominadas</div>
+            </div>
+          </div>
+        </section>
+
+        {/* PER-EXAM MASTERY */}
+        <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2B33] p-4 space-y-3">
+          <h3 className="text-xs font-black uppercase tracking-wider text-slate-400">
+            Avance por cada Examen EX2
+          </h3>
+          {exams.map((ex) => {
+            const exQuestions = ex.problems.flatMap((p) => p.questions);
+            const mastered = exQuestions.filter((q) =>
+              userState.masteredQuestionIds.includes(q.id)
             ).length;
+            const pct = exQuestions.length > 0 ? Math.round((mastered / exQuestions.length) * 100) : 0;
+            const doneP = ex.problems.filter(
+              (p) => (userState.lessonProgress[p.id]?.completedCount ?? 0) > 0
+            ).length;
+            const grade = userState.arcade.bestExamGrades[ex.id];
             return (
-              <div key={g.id} className="space-y-1">
-                <div className="flex items-center justify-between text-xs font-extrabold">
-                  <span>
-                    Guía {g.number} · {g.shortTitle}
-                  </span>
+              <div key={ex.id} className="space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-extrabold tabular-nums">
+                  <span>EX2 {ex.code}</span>
                   <span className="text-slate-500 dark:text-slate-400">
-                    {doneLessons}/{g.lessons.length} lecc. · {pct}%
+                    {doneP}/{ex.problems.length} preg. · {pct}%
+                    {grade !== undefined ? ` · Nota ${grade.toFixed(1)}/20` : ''}
                   </span>
                 </div>
                 <div className="h-3 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
                   <div
                     className="h-full rounded-full transition-all duration-300"
-                    style={{ width: `${Math.max(pct, 3)}%`, backgroundColor: g.theme.primary }}
+                    style={{ width: `${Math.max(pct, 3)}%`, backgroundColor: ex.theme.primary }}
                   />
                 </div>
               </div>
@@ -178,12 +204,53 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           })}
         </section>
 
+        {/* TEXT & FORMULA SIZE SETTING */}
+        <section className="rounded-2xl border-2 border-sky-200 dark:border-sky-900/60 bg-white dark:bg-[#1B2B33] p-4 space-y-3">
+          <div className="flex items-center gap-2">
+            <Type className="w-5 h-5 text-[#1CB0F6]" />
+            <div>
+              <div className="font-black text-sm">Tamaño de Letras y Fórmulas</div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                Ajusta la legibilidad según tu pantalla Android
+              </div>
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { id: 'normal', label: 'Normal' },
+                { id: 'large', label: 'Grande' },
+                { id: 'xlarge', label: 'Extra Grande' },
+              ] as { id: FontScale; label: string }[]
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                onClick={() => onUpdateState({ fontScale: opt.id })}
+                className={`py-2.5 rounded-xl text-xs font-black border-2 transition-colors ${
+                  userState.fontScale === opt.id
+                    ? 'border-[#1CB0F6] bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-200'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-500'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <div className="rounded-xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 px-3.5 py-2.5 text-[15px]">
+            <MathText text={'Vista previa: Si $R_X(\\tau)=\\frac{1}{1+\\tau^2}$, entonces $P(X(3)>0)=0.5$.'} />
+          </div>
+        </section>
+
         {/* SETTINGS */}
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2B33] divide-y divide-slate-100 dark:divide-slate-800">
           {/* Dark Mode */}
           <div className="p-4 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              {userState.darkMode ? <Moon className="w-5 h-5 text-indigo-400" /> : <Sun className="w-5 h-5 text-amber-500" />}
+              {userState.darkMode ? (
+                <Moon className="w-5 h-5 text-indigo-400" />
+              ) : (
+                <Sun className="w-5 h-5 text-amber-500" />
+              )}
               <div>
                 <div className="font-extrabold text-sm">Modo Oscuro</div>
                 <div className="text-xs text-slate-500 dark:text-slate-400">Ideal para repasar de noche</div>
@@ -212,11 +279,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <Heart className="w-5 h-5 text-rose-500 fill-rose-500" />
               )}
               <div>
-                <div className="font-extrabold text-sm">Sistema de Vidas</div>
+                <div className="font-extrabold text-sm">Sistema de Vidas (Camino)</div>
                 <div className="text-xs text-slate-500 dark:text-slate-400">
                   {userState.heartsMode === 'unlimited'
-                    ? 'Estudio Infinito (∞ sin límite de errores)'
-                    : 'Clásico Duolingo (5 corazones por lección)'}
+                    ? 'Infinito (∞ sin límite de errores)'
+                    : 'Clásico (5 corazones por pregunta)'}
                 </div>
               </div>
             </div>
@@ -241,7 +308,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <VolumeX className="w-5 h-5 text-slate-400" />
               )}
               <div>
-                <div className="font-extrabold text-sm">Sonidos de feedback</div>
+                <div className="font-extrabold text-sm">Sonidos</div>
                 <div className="text-xs text-slate-500 dark:text-slate-400">Efectos al acertar o fallar</div>
               </div>
             </div>
@@ -290,7 +357,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <button
                   key={goal}
                   onClick={() => onUpdateState({ dailyGoalXp: goal })}
-                  className={`py-2 rounded-xl text-xs font-black border-2 ${
+                  className={`py-2 rounded-xl text-xs font-black border-2 tabular-nums ${
                     userState.dailyGoalXp === goal
                       ? 'border-[#58CC02] bg-lime-50 dark:bg-lime-950/40 text-[#3F9400] dark:text-[#A5F36B]'
                       : 'border-slate-200 dark:border-slate-700 text-slate-500'
@@ -302,6 +369,22 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             </div>
           </div>
         </section>
+
+        {/* PWA INSTALL BANNER */}
+        {canInstallPwa && (
+          <section className="rounded-2xl border-2 border-sky-200 dark:border-sky-900/60 bg-sky-50/70 dark:bg-sky-950/30 p-4 space-y-2.5">
+            <div className="flex items-center gap-2 font-black text-sm text-sky-900 dark:text-sky-100">
+              <Smartphone className="w-5 h-5 text-[#1CB0F6]" />
+              Instalar PWA Offline
+            </div>
+            <button
+              onClick={onInstallPwa}
+              className="duo-btn w-full py-3 rounded-xl bg-[#1CB0F6] border-b-4 border-[#1282B8] text-white font-black text-xs"
+            >
+              INSTALAR APP EN ESTE DISPOSITIVO
+            </button>
+          </section>
+        )}
 
         {/* BACKUP & RESET */}
         <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1B2B33] p-4 space-y-3">
@@ -332,7 +415,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           ) : (
             <div className="rounded-xl bg-rose-50 dark:bg-rose-950/40 p-3 space-y-2">
               <div className="text-xs font-bold text-rose-700 dark:text-rose-300">
-                ¿Seguro que deseas borrar XP, racha y avance de todas las lecciones?
+                ¿Seguro que deseas borrar XP, racha, récords y avance de los EX2?
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <button
@@ -363,12 +446,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               {userState.recentSessions.slice(0, 8).map((s) => (
                 <div
                   key={s.id}
-                  className="flex items-center justify-between text-xs py-1.5 border-b last:border-b-0 border-slate-100 dark:border-slate-800"
+                  className="flex items-center justify-between text-xs py-1.5 border-b last:border-b-0 border-slate-100 dark:border-slate-800 tabular-nums"
                 >
                   <div className="min-w-0 pr-2">
                     <div className="font-extrabold truncate">{s.title}</div>
                     <div className="text-[11px] text-slate-400">
                       {s.correctCount}/{s.totalQuestions} aciertos · {s.accuracy}%
+                      {s.gradeOver20 !== undefined ? ` · Nota ${s.gradeOver20.toFixed(1)}/20` : ''}
                     </div>
                   </div>
                   <span className="shrink-0 font-black text-[#FF9600]">+{s.xpEarned} XP</span>

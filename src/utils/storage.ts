@@ -1,6 +1,6 @@
 import type { UserState } from '../types/curriculum';
 
-const STORAGE_KEY = 'pad_duo_1est20_state_v1';
+const STORAGE_KEY = 'pad_duo_ex2_1est20_state_v2';
 
 export function getTodayKey(): string {
   const now = new Date();
@@ -29,10 +29,20 @@ export const DEFAULT_USER_STATE: UserState = {
   darkMode: false,
   soundEnabled: true,
   hapticsEnabled: true,
+  fontScale: 'normal',
   lessonProgress: {},
+  flashcardRatings: {},
   masteredQuestionIds: [],
   mistakeQuestionIds: [],
   recentSessions: [],
+  arcade: {
+    bestBlitzScore: 0,
+    bestBlitzCorrect: 0,
+    bestSurvivalStreak: 0,
+    bestRadarAccuracy: 0,
+    radarPlayed: 0,
+    bestExamGrades: {},
+  },
 };
 
 export function loadUserState(): UserState {
@@ -43,12 +53,20 @@ export function loadUserState(): UserState {
     const merged: UserState = {
       ...DEFAULT_USER_STATE,
       ...parsed,
+      fontScale: parsed.fontScale ?? 'normal',
       lessonProgress: parsed.lessonProgress ?? {},
+      flashcardRatings: parsed.flashcardRatings ?? {},
       masteredQuestionIds: Array.isArray(parsed.masteredQuestionIds) ? parsed.masteredQuestionIds : [],
       mistakeQuestionIds: Array.isArray(parsed.mistakeQuestionIds) ? parsed.mistakeQuestionIds : [],
       recentSessions: Array.isArray(parsed.recentSessions) ? parsed.recentSessions : [],
+      arcade: {
+        ...DEFAULT_USER_STATE.arcade,
+        ...(parsed.arcade ?? {}),
+        bestExamGrades: {
+          ...(parsed.arcade?.bestExamGrades ?? {}),
+        },
+      },
     };
-    // Reset todayXp if day changed; reset streak if missed > 1 day
     const today = getTodayKey();
     const yesterday = getYesterdayKey();
     if (merged.lastStudyDate && merged.lastStudyDate !== today) {
@@ -72,10 +90,10 @@ export function saveUserState(state: UserState): void {
 }
 
 export function getRankInfo(xp: number): { title: string; nextXp: number; badge: string } {
-  if (xp < 150) return { title: 'Explorador Estocástico', nextXp: 150, badge: '🌱' };
-  if (xp < 400) return { title: 'Analista WSS', nextXp: 400, badge: '📈' };
+  if (xp < 150) return { title: 'Aspirante EX2', nextXp: 150, badge: '🌱' };
+  if (xp < 400) return { title: 'Analista WSS & TLC', nextXp: 400, badge: '📈' };
   if (xp < 800) return { title: 'Especialista Bernoulli', nextXp: 800, badge: '🎯' };
-  if (xp < 1400) return { title: 'Maestro de Poisson', nextXp: 1400, badge: '⚡' };
-  if (xp < 2200) return { title: 'Arquitecto Gaussiano', nextXp: 2200, badge: '🧠' };
-  return { title: 'Leyenda 1EST20 · Last Dance', nextXp: 3500, badge: '👑' };
+  if (xp < 1300) return { title: 'Maestro de Poisson', nextXp: 1300, badge: '⚡' };
+  if (xp < 2000) return { title: 'Arquitecto Gaussiano', nextXp: 2000, badge: '🧠' };
+  return { title: 'Nota 20 en EX2 · Last Dance', nextXp: 3000, badge: '👑' };
 }

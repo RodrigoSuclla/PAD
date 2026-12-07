@@ -1,9 +1,9 @@
 {
   "name": "pad-duo-android",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
-  "description": "App Android tipo Duolingo para repasar las 4 guías de Procesamiento Aleatorio Discreto (1EST20 PUCP)",
+  "description": "App Android tipo Duolingo exclusiva para los 5 exámenes EX2 de Procesamiento Aleatorio Discreto (1EST20 PUCP, 2024-1 a 2026-1)",
   "scripts": {
     "dev": "vite --host",
     "build": "tsc -b && vite build",

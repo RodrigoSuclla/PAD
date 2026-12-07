@@ -1,9 +1,12 @@
-name: Build Android APK (PAD Duo)
+name: Build Android APK (PAD Duo EX2)
 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
@@ -44,9 +47,24 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug
 
+      - name: Prepare named APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk PAD-Duo-EX2-1EST20.apk
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PAD-Duo-1EST20-Android-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: PAD-Duo-EX2-1EST20-Android-APK
+          path: PAD-Duo-EX2-1EST20.apk
           retention-days: 30
+
+      - name: Publish direct-download APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view ex2-latest >/dev/null 2>&1; then
+            gh release upload ex2-latest PAD-Duo-EX2-1EST20.apk --clobber
+          else
+            gh release create ex2-latest PAD-Duo-EX2-1EST20.apk \
+              --title "PAD·Duo EX2 (1EST20 PUCP) — Android APK" \
+              --notes "APK actualizado exclusivamente con los 5 exámenes reales EX2 (2024-1 a 2026-1, 31 problemas), 8 modos de juego, Tabla Normal Φ(z) interactiva y fórmulas optimizadas para móvil."
+          fi

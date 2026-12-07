@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'pe.edu.pucp.padduo',
-  appName: 'PAD Duo 1EST20',
+  appName: 'PAD Duo EX2',
   webDir: 'dist',
   android: {
     backgroundColor: '#FFFFFF',
